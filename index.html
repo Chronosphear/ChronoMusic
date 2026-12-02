@@ -97,6 +97,7 @@ if(view==='albums'){const albums=[...new Set(arr.map(t=>t.album||'Single'))];$('
 if(view==='albumTracks')arr=arr.filter(t=>(t.album||'Single')===activePlaylist);
 $('songList').innerHTML=arr.length?arr.map(songRow).join(''):empty('No songs here yet')}
 function setView(v){view=v;activePlaylist=null;document.querySelectorAll('.nav button').forEach(b=>b.classList.toggle('active',b.dataset.view===v));render()}
+$('search').addEventListener('input',()=>{if($('search').value.trim()){if(view==='home')setView('all');else render()}else{if(view==='all')setView('home');else render()}});
 document.querySelectorAll('[data-view]').forEach(b=>b.addEventListener('click',()=>setView(b.dataset.view)));
 $('uploadBtn').onclick=()=>$('fileInput').click();
 $('fileInput').onchange=e=>{pendingFiles=[...e.target.files];if(!pendingFiles.length)return;openSongModal(pendingFiles[0]);};
