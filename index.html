@@ -217,7 +217,7 @@ document.addEventListener('click',e=>{
  }
  const archive=e.target.closest('[data-archive-play]');
  if(archive){
-  const t=onlineTracks[+archive.dataset.archivePlay];
+  const t=archiveTracks[+archive.dataset.archivePlay];
   if(t){
    if(currentUrl){URL.revokeObjectURL(currentUrl);currentUrl=null}
    currentId=null;queue=[];audio.src=t.url;audio.play().catch(()=>{$('onlineStatus').textContent='This recording could not be played by your browser.'});
