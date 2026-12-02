@@ -49,7 +49,7 @@ main{padding:28px clamp(20px,4vw,56px);max-width:1500px;width:100%;margin:auto}.
   </div>
   <section id="onlineSearchSection" hidden>
     <div class="section-head"><h2>Online music</h2><span class="subtle">Deezer + Internet Archive</span></div>
-    <p class="online-status" id="onlineStatus">Search a huge catalog of songs, artists, and albums.</p>
+    <p class="online-status" id="onlineStatus">Search Audius for complete streamable tracks, plus other catalogs.</p><div class="section-head"><h2>Audius — full tracks</h2><span class="subtle">Complete streams when available</span></div><div id="audiusStatus" class="online-status">Search independent artists and discover full-length music.</div><div id="audiusResults" class="online-results"></div><div class="section-head"><h2>Deezer catalog</h2><span class="subtle">Track details + short previews</span></div>
     <div class="section-head"><h2>Deezer catalog</h2><span class="subtle">Track details + previews</span></div>
     <div id="deezerResults" class="online-results"></div>
     <div id="deezerMore" style="text-align:center;margin:12px 0 24px"></div>
@@ -112,7 +112,62 @@ if(view==='albums'){const albums=[...new Set(arr.map(t=>t.album||'Single'))];$('
 if(view==='albumTracks')arr=arr.filter(t=>(t.album||'Single')===activePlaylist);
 $('songList').innerHTML=arr.length?arr.map(songRow).join(''):empty('No songs here yet')}
 function setView(v){view=v;activePlaylist=null;document.querySelectorAll('.nav button').forEach(b=>b.classList.toggle('active',b.dataset.view===v));render()}
-let onlineTimer=null,onlineRequest=0,archiveTracks=[],deezerTracks=[],popularTracks=[],deezerOffset=0,deezerQuery='';
+let onlineTimer=null,onlineRequest=0,archiveTracks=[],deezerTracks=[],popularTracks=[],audiusTracks=[],audiusPopular=[],deezerOffset=0,deezerQuery='';
+const AUDIUS_API='https://discoveryprovider.audius.co/v1';
+async function audiusGet(path){
+ const res=await fetch(AUDIUS_API+path);
+ if(!res.ok)throw new Error("Audius request failed: "+res.status);
+ return res.json();
+}
+function audiusArtwork(t){
+ const a=t.artwork||{};
+ return a["480x480"]||a["150x150"]||a["1000x1000"]||"";
+}
+function audiusRow(t,i){
+ const img=audiusArtwork(t);
+ const image=img?'<img src="'+safe(img)+'" alt="">':'♫';
+ const artist=t.user?.name||t.artist_name||"Unknown artist";
+ const duration=t.duration?fmt(t.duration):"Full track";
+ return '<article class="online-result"><div class="cover">'+image+'</div><div class="online-meta"><strong>'+safe(t.title)+'</strong><small>'+safe(artist)+' · '+safe(t.genre||"Music")+' · '+duration+' · Audius</small></div><div class="online-actions"><button data-audius-play="'+i+'">▶ Play full</button></div></article>';
+}
+function renderAudius(items){
+ $("audiusResults").innerHTML=items.length?items.map((t,i)=>audiusRow(t,i)).join(""):'<div class="empty"><strong>No Audius tracks found</strong><span>Try another title, artist, or search term.</span></div>';
+}
+async function loadAudiusPopular(){
+ try{
+  const data=await audiusGet("/tracks/trending?time=week&limit=24");
+  audiusPopular=data.data||[];
+  $("popularStatus").textContent=audiusPopular.length?"Trending full-track discoveries from Audius.":"Popular tracks are temporarily unavailable.";
+  $("popularResults").innerHTML=audiusPopular.map((t,i)=>audiusRow(t,i).replace('data-audius-play="'+i+'"','data-audius-popular="'+i+'"')).join("");
+ }catch(e){$("popularStatus").textContent="Audius discovery is temporarily unavailable."}
+}
+async function searchAudius(term,request=onlineRequest){
+ $("audiusStatus").textContent="Searching Audius for complete tracks…";
+ try{
+  const data=await audiusGet("/tracks/search?query="+encodeURIComponent(term)+"&limit=30");
+  if(request!==onlineRequest)return;
+  audiusTracks=data.data||[];
+  renderAudius(audiusTracks);
+  $("audiusStatus").textContent=audiusTracks.length?"Found "+audiusTracks.length+" Audius tracks. Select Play full to stream the complete track when the artist has made it available.":"No Audius matches for that search.";
+ }catch(e){
+  if(request!==onlineRequest)return;
+  $("audiusStatus").textContent="Audius search could not be reached. Try again shortly.";
+  $("audiusResults").innerHTML='<div class="empty"><strong>Audius is temporarily unavailable</strong><span>Your personal music library is unaffected.</span></div>';
+ }
+}
+async function playAudiusTrack(t){
+ if(!t)return;
+ if(currentUrl){URL.revokeObjectURL(currentUrl);currentUrl=null}
+ currentId=null;queue=[];
+ audio.src=AUDIUS_API+"/tracks/"+encodeURIComponent(t.id)+"/stream";
+ try{await audio.play()}catch(e){$("audiusStatus").textContent="This track could not start. It may be unavailable in your region or restricted by its uploader."}
+ $("nowTitle").textContent=t.title||"Unknown track";
+ $("nowArtist").textContent=(t.user?.name||t.artist_name||"Unknown artist")+" · Audius full track";
+ const art=audiusArtwork(t);
+ $("nowCover").innerHTML=art?'<img src="'+safe(art)+'" alt="">':"♫";
+ $("nowHeart").textContent="♡";$("nowHeart").classList.remove("liked");
+ $("playBtn").textContent=audio.paused?"▶":"Ⅱ";
+}
 function deezerJSONP(url){
  return new Promise((resolve,reject)=>{
   const cb='chronoDeezer_'+Math.random().toString(36).slice(2);
@@ -179,10 +234,10 @@ async function searchArchive(term,request=onlineRequest){
  }catch(e){if(request!==onlineRequest)return;$('archiveStatus').textContent='Internet Archive search is unavailable right now.'}
 }
 async function searchOnline(term){
- const request=++onlineRequest;deezerTracks=[];archiveTracks=[];deezerOffset=0;
+ const request=++onlineRequest;deezerTracks=[];archiveTracks=[];audiusTracks=[];deezerOffset=0;
  $('onlineSearchSection').hidden=false;$('onlineStatus').textContent='Searching music catalogs…';
  $('deezerResults').innerHTML='';$('archiveResults').innerHTML='';$('deezerMore').innerHTML='';
- await Promise.all([searchDeezer(term,false,request),searchArchive(term,request)]);
+ await Promise.all([searchAudius(term,request),searchDeezer(term,false,request),searchArchive(term,request)]);
 }
 $('search').addEventListener('input',()=>{
  const term=$('search').value.trim();clearTimeout(onlineTimer);
@@ -204,7 +259,7 @@ document.addEventListener('click',e=>{
  const more=e.target.closest('#loadDeezerMore');
  if(more){searchDeezer(deezerQuery,true,onlineRequest);return;}
 
- const dz=e.target.closest('[data-deezer-play]');
+ const ap=e.target.closest('[data-audius-play]');if(ap){playAudiusTrack(audiusTracks[+ap.dataset.audiusPlay]);return;}const app=e.target.closest('[data-audius-popular]');if(app){playAudiusTrack(audiusPopular[+app.dataset.audiusPopular]);return;}const dz=e.target.closest('[data-deezer-play]');
  if(dz){
   const t=(view==='home'&&!$('search').value.trim()?popularTracks:deezerTracks)[+dz.dataset.deezerPlay];
   if(t?.preview){
@@ -238,6 +293,6 @@ $('shuffleBtn').onclick=()=>{$('shuffleBtn').classList.toggle('active');shuffle=
 audio.ontimeupdate=()=>{$('currentTime').textContent=fmt(audio.currentTime);$('duration').textContent=fmt(audio.duration);if(audio.duration)$('seek').value=audio.currentTime/audio.duration*1000};$('seek').oninput=()=>{if(audio.duration)audio.currentTime=$('seek').value/1000*audio.duration};$('volume').oninput=()=>audio.volume=$('volume').value;audio.volume=.8;
 $('newPlaylist').onclick=()=>{const name=prompt('Name your playlist:');if(!name?.trim())return;playlists.push({name:name.trim(),ids:[]});localStorage.setItem('chronoMusicPlaylists',JSON.stringify(playlists));render();const current=tracks.find(t=>t.id===currentId);if(current&&confirm('Add the currently playing song to this playlist?')){playlists[playlists.length-1].ids.push(current.id);localStorage.setItem('chronoMusicPlaylists',JSON.stringify(playlists))}};
 (async()=>{try{db=await openDB();await load()}catch(e){console.error(e);$('recentList').innerHTML=empty('Browser storage is unavailable')}})();
-loadPopular();
+loadPopular();loadAudiusPopular();
 </script>
 </body></html>
