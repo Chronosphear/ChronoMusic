@@ -46,7 +46,16 @@ main{padding:28px clamp(20px,4vw,56px);max-width:1500px;width:100%;margin:auto}.
     <button class="upload" id="uploadBtn">＋ Add music</button><div class="profile">C</div>
     <input id="fileInput" type="file" accept="audio/mpeg,audio/mp3,.mp3,audio/*" multiple hidden>
   </div>
-  <section id="onlineSearchSection" hidden><div class="section-head"><h2>Online audio</h2><span class="subtle">Internet Archive</span></div><p class="online-status" id="onlineStatus">Search full-length recordings available to stream.</p><div id="onlineResults" class="online-results"></div></section>
+  <section id="onlineSearchSection" hidden>
+    <div class="section-head"><h2>Online music</h2><span class="subtle">Deezer + Internet Archive</span></div>
+    <p class="online-status" id="onlineStatus">Search a huge catalog of songs, artists, and albums.</p>
+    <div class="section-head"><h2>Deezer catalog</h2><span class="subtle">Track details + previews</span></div>
+    <div id="deezerResults" class="online-results"></div>
+    <div id="deezerMore" style="text-align:center;margin:12px 0 24px"></div>
+    <div class="section-head"><h2>Full-length recordings</h2><span class="subtle">Internet Archive</span></div>
+    <div id="archiveStatus" class="online-status">Additional recordings available to stream.</div>
+    <div id="archiveResults" class="online-results"></div>
+  </section>
   <section class="hero"><div><div class="eyebrow">YOUR PERSONAL SOUNDTRACK</div><h1 id="pageTitle">Your library.</h1><p id="pageSubtitle">All your music, together in one place.</p></div><div class="count" id="songCount">0 tracks</div></section>
   <div id="homeContent">
     <div class="section-head"><h2>Browse your library</h2><span class="subtle">Pick a category</span></div>
@@ -56,6 +65,9 @@ main{padding:28px clamp(20px,4vw,56px);max-width:1500px;width:100%;margin:auto}.
       <button class="category c3" data-view="favorites"><span class="glyph">♥</span><span><strong>Favorites</strong><br><small>Your liked songs</small></span></button>
       <button class="category c4" data-view="playlists"><span class="glyph">☷</span><span><strong>Playlists</strong><br><small id="playlistCount">0 playlists</small></span></button>
     </div>
+    <div class="section-head"><h2>Popular music</h2><span class="subtle">Trending tracks</span></div>
+    <div id="popularStatus" class="online-status">Loading popular tracks…</div>
+    <div id="popularResults" class="online-results"></div>
     <div class="section-head"><h2>Recently added</h2><span class="subtle">Newest first</span></div>
     <div id="recentList" class="song-list"></div>
   </div>
@@ -99,14 +111,52 @@ if(view==='albums'){const albums=[...new Set(arr.map(t=>t.album||'Single'))];$('
 if(view==='albumTracks')arr=arr.filter(t=>(t.album||'Single')===activePlaylist);
 $('songList').innerHTML=arr.length?arr.map(songRow).join(''):empty('No songs here yet')}
 function setView(v){view=v;activePlaylist=null;document.querySelectorAll('.nav button').forEach(b=>b.classList.toggle('active',b.dataset.view===v));render()}
-let onlineTimer=null,onlineRequest=0,onlineTracks=[];
-async function searchOnline(term){
- const request=++onlineRequest;
- $('onlineSearchSection').hidden=false;
- $('onlineStatus').textContent='Searching full-length audio…';
- $('onlineResults').innerHTML='';
+let onlineTimer=null,onlineRequest=0,archiveTracks=[],deezerTracks=[],popularTracks=[],deezerOffset=0,deezerQuery='';
+function deezerJSONP(url){
+ return new Promise((resolve,reject)=>{
+  const cb='chronoDeezer_'+Math.random().toString(36).slice(2);
+  const script=document.createElement('script');
+  const timer=setTimeout(()=>finish(new Error('Deezer request timed out')),12000);
+  function finish(err,data){clearTimeout(timer);delete window[cb];script.remove();err?reject(err):resolve(data)}
+  window[cb]=data=>finish(null,data);
+  script.onerror=()=>finish(new Error('Deezer could not be reached'));
+  script.src=url+(url.includes('?')?'&':'?')+'output=jsonp&callback='+cb;
+  document.head.appendChild(script);
+ });
+}
+function deezerRow(t,i){
+ const cover=t.album?.cover_medium||t.album?.cover||'';
+ const img=cover?'<img src="'+safe(cover)+'" alt="">':'♫';
+ return '<article class="online-result"><div class="cover">'+img+'</div><div class="online-meta"><strong>'+safe(t.title)+'</strong><small>'+safe(t.artist?.name||'Unknown artist')+' · '+safe(t.album?.title||'Single')+' · '+fmt(t.duration||0)+' · 30-sec preview</small></div><div class="online-actions"><button data-deezer-play="'+i+'" '+(!t.preview?'disabled':'')+'>▶ Preview</button></div></article>';
+}
+function renderDeezer(target,items){
+ $(target).innerHTML=items.length?items.map((t,i)=>deezerRow(t,i)).join(''):'<div class="empty"><strong>No catalog results</strong><span>Try a different song or artist.</span></div>';
+}
+async function loadPopular(){
  try{
-  const api='https://archive.org/advancedsearch.php?q='+encodeURIComponent('('+term+') AND mediatype:audio')+'&fl[]=identifier&fl[]=title&fl[]=creator&rows=18&page=1&output=json';
+  const data=await deezerJSONP('https://api.deezer.com/chart/0/tracks?limit=50');
+  popularTracks=data.data||[];
+  $('popularStatus').textContent=popularTracks.length?'Popular tracks from Deezer. Select Preview to hear an available sample.':'Popular tracks could not be loaded right now.';
+  renderDeezer('popularResults',popularTracks);
+ }catch(e){$('popularStatus').textContent='Popular music is temporarily unavailable. Search still works with your local library.'}
+}
+async function searchDeezer(term,append=false,request=onlineRequest){
+ try{
+  const offset=append?deezerOffset:0;
+  const data=await deezerJSONP('https://api.deezer.com/search?q='+encodeURIComponent(term)+'&limit=50&index='+offset);
+  if(request!==onlineRequest)return;
+  const found=data.data||[];
+  deezerTracks=append?deezerTracks.concat(found):found;
+  deezerOffset=offset+found.length;deezerQuery=term;
+  renderDeezer('deezerResults',deezerTracks);
+  $('deezerMore').innerHTML=(data.total>deezerOffset&&found.length)?'<button class="secondary" id="loadDeezerMore">Load 50 more songs</button>':'';
+  $('onlineStatus').textContent=deezerTracks.length?('Found '+(data.total||deezerTracks.length).toLocaleString()+' catalog matches. Showing '+deezerTracks.length+' so far.'):'No Deezer results for that search.';
+ }catch(e){if(request!==onlineRequest)return;$('deezerResults').innerHTML='<div class="empty"><strong>Deezer search unavailable</strong><span>Try again in a moment. Your uploaded songs are unaffected.</span></div>';$('onlineStatus').textContent='The music catalog could not be reached right now.'}
+}
+async function searchArchive(term,request=onlineRequest){
+ $('archiveStatus').textContent='Searching Internet Archive recordings…';$('archiveResults').innerHTML='';
+ try{
+  const api='https://archive.org/advancedsearch.php?q='+encodeURIComponent('('+term+') AND mediatype:audio')+'&fl[]=identifier&fl[]=title&fl[]=creator&rows=24&page=1&output=json';
   const res=await fetch(api);if(!res.ok)throw new Error('Search unavailable');
   const data=await res.json();if(request!==onlineRequest)return;
   const docs=data.response?.docs||[];
@@ -122,18 +172,24 @@ async function searchOnline(term){
    }catch(e){return null}
   }));
   if(request!==onlineRequest)return;
-  onlineTracks=items.filter(Boolean);
-  $('onlineStatus').textContent=onlineTracks.length?('Found '+onlineTracks.length+' playable full-length recordings. Availability and rights vary by item.'):'No playable audio recordings found for that search. Try another title or artist.';
-  $('onlineResults').innerHTML=onlineTracks.map((t,i)=>'<article class="online-result"><div class="cover">♫</div><div class="online-meta"><strong>'+safe(t.title)+'</strong><small>'+safe(t.artist)+' · '+(t.duration?fmt(t.duration):'Duration unknown')+' · Full recording</small></div><div class="online-actions"><button data-archive-play="'+i+'">▶ Play</button></div></article>').join('');
- }catch(e){if(request!==onlineRequest)return;$('onlineStatus').textContent='Online audio search is unavailable right now. Your uploaded library still works.'}
+  archiveTracks=items.filter(Boolean);
+  $('archiveStatus').textContent=archiveTracks.length?'Found '+archiveTracks.length+' playable recordings. Full-length availability and rights vary by item.':'No playable recordings found for that search.';
+  $('archiveResults').innerHTML=archiveTracks.map((t,i)=>'<article class="online-result"><div class="cover">♫</div><div class="online-meta"><strong>'+safe(t.title)+'</strong><small>'+safe(t.artist)+' · '+(t.duration?fmt(t.duration):'Duration unknown')+' · Full recording</small></div><div class="online-actions"><button data-archive-play="'+i+'">▶ Play</button></div></article>').join('');
+ }catch(e){if(request!==onlineRequest)return;$('archiveStatus').textContent='Internet Archive search is unavailable right now.'}
+}
+async function searchOnline(term){
+ const request=++onlineRequest;deezerTracks=[];archiveTracks=[];deezerOffset=0;
+ $('onlineSearchSection').hidden=false;$('onlineStatus').textContent='Searching music catalogs…';
+ $('deezerResults').innerHTML='';$('archiveResults').innerHTML='';$('deezerMore').innerHTML='';
+ await Promise.all([searchDeezer(term,false,request),searchArchive(term,request)]);
 }
 $('search').addEventListener('input',()=>{
  const term=$('search').value.trim();clearTimeout(onlineTimer);
- if(!term){onlineRequest++;$('onlineSearchSection').hidden=true;onlineTracks=[];if(view==='all')setView('home');else render();return}
+ if(!term){onlineRequest++;$('onlineSearchSection').hidden=true;deezerTracks=[];archiveTracks=[];if(view==='all')setView('home');else render();return}
  if(view==='home')setView('all');else render();
  if(term.length<2){$('onlineSearchSection').hidden=true;return}
- $('onlineSearchSection').hidden=false;$('onlineStatus').textContent='Searching full-length audio…';
- onlineTimer=setTimeout(()=>searchOnline(term),450);
+ $('onlineSearchSection').hidden=false;$('onlineStatus').textContent='Searching music catalogs…';
+ onlineTimer=setTimeout(()=>searchOnline(term),400);
 });
 document.querySelectorAll('[data-view]').forEach(b=>b.addEventListener('click',()=>setView(b.dataset.view)));
 $('uploadBtn').onclick=()=>$('fileInput').click();
@@ -144,6 +200,21 @@ $('cancelModal').onclick=closeModal;
 $('songForm').onsubmit=async e=>{e.preventDefault();const first=pendingFiles[0];const title=$('songName').value.trim(),artist=$('artistName').value.trim()||'Unknown artist',album=$('albumName').value.trim()||'Single',genre=$('genreName').value;for(let i=0;i<pendingFiles.length;i++){const f=pendingFiles[i];const t={id:crypto.randomUUID(),title:pendingFiles.length===1?title:f.name.replace(/\.mp3$/i,''),artist,album,genre,file:f,added:Date.now()+i,favorite:false,duration:0};await saveTrack(t);const a=new Audio(URL.createObjectURL(f));a.onloadedmetadata=async()=>{t.duration=a.duration;await saveTrack(t)};}closeModal();setView('all')};
 function playTrack(id){const t=tracks.find(x=>x.id===id);if(!t)return;if(currentUrl)URL.revokeObjectURL(currentUrl);currentId=id;currentUrl=URL.createObjectURL(t.file);audio.src=currentUrl;audio.play().catch(()=>{});$('nowTitle').textContent=t.title;$('nowArtist').textContent=t.artist||'Unknown artist';$('nowCover').textContent='♫';$('playBtn').textContent='Ⅱ';$('nowHeart').textContent=t.favorite?'♥':'♡';$('nowHeart').classList.toggle('liked',t.favorite);queue=tracks.map(x=>x.id);queueIndex=queue.indexOf(id);render()}
 document.addEventListener('click',e=>{
+ const more=e.target.closest('#loadDeezerMore');
+ if(more){searchDeezer(deezerQuery,true,onlineRequest);return;}
+
+ const dz=e.target.closest('[data-deezer-play]');
+ if(dz){
+  const t=(view==='home'&&!$('search').value.trim()?popularTracks:deezerTracks)[+dz.dataset.deezerPlay];
+  if(t?.preview){
+   if(currentUrl){URL.revokeObjectURL(currentUrl);currentUrl=null}
+   currentId=null;queue=[];audio.src=t.preview;audio.play().catch(()=>{$('onlineStatus').textContent='This preview could not be played.'});
+   $('nowTitle').textContent=t.title;$('nowArtist').textContent=(t.artist?.name||'Unknown artist')+' · Deezer preview';
+   $('nowCover').innerHTML=t.album?.cover_small?'<img src="'+safe(t.album.cover_small)+'" alt="">':'♫';
+   $('nowHeart').textContent='♡';$('nowHeart').classList.remove('liked');$('playBtn').textContent='Ⅱ';
+  }
+  return;
+ }
  const archive=e.target.closest('[data-archive-play]');
  if(archive){
   const t=onlineTracks[+archive.dataset.archivePlay];
@@ -166,5 +237,6 @@ $('shuffleBtn').onclick=()=>{$('shuffleBtn').classList.toggle('active');shuffle=
 audio.ontimeupdate=()=>{$('currentTime').textContent=fmt(audio.currentTime);$('duration').textContent=fmt(audio.duration);if(audio.duration)$('seek').value=audio.currentTime/audio.duration*1000};$('seek').oninput=()=>{if(audio.duration)audio.currentTime=$('seek').value/1000*audio.duration};$('volume').oninput=()=>audio.volume=$('volume').value;audio.volume=.8;
 $('newPlaylist').onclick=()=>{const name=prompt('Name your playlist:');if(!name?.trim())return;playlists.push({name:name.trim(),ids:[]});localStorage.setItem('chronoMusicPlaylists',JSON.stringify(playlists));render();const current=tracks.find(t=>t.id===currentId);if(current&&confirm('Add the currently playing song to this playlist?')){playlists[playlists.length-1].ids.push(current.id);localStorage.setItem('chronoMusicPlaylists',JSON.stringify(playlists))}};
 (async()=>{try{db=await openDB();await load()}catch(e){console.error(e);$('recentList').innerHTML=empty('Browser storage is unavailable')}})();
+loadPopular();
 </script>
 </body></html>
