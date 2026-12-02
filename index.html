@@ -293,6 +293,6 @@ $('shuffleBtn').onclick=()=>{$('shuffleBtn').classList.toggle('active');shuffle=
 audio.ontimeupdate=()=>{$('currentTime').textContent=fmt(audio.currentTime);$('duration').textContent=fmt(audio.duration);if(audio.duration)$('seek').value=audio.currentTime/audio.duration*1000};$('seek').oninput=()=>{if(audio.duration)audio.currentTime=$('seek').value/1000*audio.duration};$('volume').oninput=()=>audio.volume=$('volume').value;audio.volume=.8;
 $('newPlaylist').onclick=()=>{const name=prompt('Name your playlist:');if(!name?.trim())return;playlists.push({name:name.trim(),ids:[]});localStorage.setItem('chronoMusicPlaylists',JSON.stringify(playlists));render();const current=tracks.find(t=>t.id===currentId);if(current&&confirm('Add the currently playing song to this playlist?')){playlists[playlists.length-1].ids.push(current.id);localStorage.setItem('chronoMusicPlaylists',JSON.stringify(playlists))}};
 (async()=>{try{db=await openDB();await load()}catch(e){console.error(e);$('recentList').innerHTML=empty('Browser storage is unavailable')}})();
-loadPopular();loadAudiusPopular();
+loadAudiusPopular();
 </script>
 </body></html>
